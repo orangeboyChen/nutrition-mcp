@@ -1,4 +1,4 @@
-# Create the nutrition-mcp-config and nutrition-mcp-secrets objects separately.
+# Create the nutrition-mcp-secrets objects separately.
 # See README.md. This manifest intentionally contains no account credentials.
 apiVersion: apps/v1
 kind: Deployment
@@ -29,25 +29,24 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-          envFrom:
-            - configMapRef:
-                name: nutrition-mcp-config
           env:
             - name: LISTEN_ADDR
               value: :8080
-            - name: MCP_TRANSPORT
-              value: http
-            - name: UPSTREAM_TOKEN_FILE
-              value: /run/secrets/upstream/token
+            - name: UPSTREAM_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: nutrition-mcp-secrets
+                  key: username
+            - name: UPSTREAM_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nutrition-mcp-secrets
+                  key: password
             - name: MCP_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: nutrition-mcp-secrets
                   key: mcp-bearer
-          volumeMounts:
-            - name: upstream-session
-              mountPath: /run/secrets/upstream
-              readOnly: true
           readinessProbe:
             httpGet:
               path: /healthz
@@ -69,14 +68,6 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-      volumes:
-        - name: upstream-session
-          secret:
-            secretName: nutrition-mcp-secrets
-            defaultMode: 0440
-            items:
-              - key: upstream-token
-                path: token
 ---
 apiVersion: v1
 kind: Service

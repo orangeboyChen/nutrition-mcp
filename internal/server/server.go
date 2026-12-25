@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -62,7 +63,9 @@ func New(reader Reader, zone string) *mcp.Server {
 		return &mcp.Tool{Name: name, Description: desc, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}
 	}
 	mcp.AddTool(s, tool("get_diet_records", "Read one day's recorded foods, original amounts, units, meal groups, and reported calories. Optional meal filter."), func(ctx context.Context, _ *mcp.CallToolRequest, a DateArgs) (*mcp.CallToolResult, diary.Day, error) {
+		slog.Info("MCP tool called", "tool", "get_diet_records")
 		if !diary.MealValid(a.Meal) {
+			slog.Warn("invalid meal filter")
 			return nil, diary.Day{}, errors.New("invalid meal filter")
 		}
 		day, err := reader.Day(ctx, a.Date)
@@ -81,6 +84,7 @@ func New(reader Reader, zone string) *mcp.Server {
 		return nil, day, nil
 	})
 	mcp.AddTool(s, tool("get_daily_nutrition", "Read one day's reported calorie and macronutrient totals. Missing nutrients remain absent; unit and target semantics may be unreported."), func(ctx context.Context, _ *mcp.CallToolRequest, a NutritionArgs) (*mcp.CallToolResult, Nutrition, error) {
+		slog.Info("MCP tool called", "tool", "get_daily_nutrition")
 		day, err := reader.Day(ctx, a.Date)
 		if err != nil {
 			return nil, Nutrition{}, err
@@ -88,21 +92,26 @@ func New(reader Reader, zone string) *mcp.Server {
 		return nil, nutrition(day), nil
 	})
 	mcp.AddTool(s, tool("get_nutrition_history", "Read inclusive daily nutrition history for at most 31 days. A failed day fails the tool; missing days are never filled with zeros."), func(ctx context.Context, _ *mcp.CallToolRequest, a HistoryArgs) (*mcp.CallToolResult, History, error) {
+		slog.Info("MCP tool called", "tool", "get_nutrition_history")
 		start, err := diary.ParseDate(a.StartDate)
 		if err != nil {
+			slog.Warn("invalid history date", "field", "StartDate", "error", err)
 			return nil, History{}, err
 		}
 		end, err := diary.ParseDate(a.EndDate)
 		if err != nil {
+			slog.Warn("invalid history date", "field", "EndDate", "error", err)
 			return nil, History{}, err
 		}
 		if end.Before(start) || end.Sub(start) > 30*24*time.Hour {
+			slog.Warn("history must cover 1 to 31 days in ascending order")
 			return nil, History{}, errors.New("history must cover 1 to 31 days in ascending order")
 		}
 		out := History{Days: []Nutrition{}, Complete: true}
 		for date := start; !date.After(end); date = date.AddDate(0, 0, 1) {
 			day, err := reader.Day(ctx, date.Format("2006-01-02"))
 			if err != nil {
+				slog.Error("history query failed", "day_index", len(out.Days)+1, "error", err)
 				return nil, History{}, err
 			}
 			out.Days = append(out.Days, nutrition(day))
@@ -110,9 +119,11 @@ func New(reader Reader, zone string) *mcp.Server {
 		return nil, out, nil
 	})
 	mcp.AddTool(s, tool("get_connection_status", "Read local session status and last successful query time. Set check_upstream to verify today's diary. Token expiry is unknown."), func(ctx context.Context, _ *mcp.CallToolRequest, a StatusArgs) (*mcp.CallToolResult, diary.Status, error) {
+		slog.Info("MCP tool called", "tool", "get_connection_status")
 		if a.CheckUpstream {
 			loc, err := time.LoadLocation(zone)
 			if err != nil {
+				slog.Warn("invalid configured time zone")
 				return nil, diary.Status{}, errors.New("invalid configured time zone")
 			}
 			_, err = reader.Day(ctx, time.Now().In(loc).Format("2006-01-02"))
@@ -139,11 +150,13 @@ func HTTP(s *mcp.Server, bearer string) (http.Handler, error) {
 		value, ok := strings.CutPrefix(auth, "Bearer ")
 		got := sha256.Sum256([]byte(value))
 		if !ok || subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
+			slog.Warn("MCP authentication failed", "status", 401)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="nutrition-mcp"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		if r.Header.Get("Origin") != "" {
+			slog.Warn("MCP origin refused", "status", 403)
 			http.Error(w, "browser origins are unsupported", http.StatusForbidden)
 			return
 		}
