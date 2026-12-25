@@ -3,9 +3,10 @@
 A small, read-only MCP server for your existing personal food diary. Ask an MCP
 client what you recorded for a meal, or compare daily nutrition over time.
 
-The first diary query signs in with your account and caches the token in memory.
-On HTTP 401 or business code 401 or 700, the server signs in again and retries
-the read once. Failed logins have a 30-second cooldown.
+The server stores the session token and user key together in a local bbolt database.
+If a diary read fails while the request is active, the server signs in once
+and retries the read once. A failed refresh or second failed read clears both
+values. Failed logins have a 30-second cooldown.
 
 ## Tools
 
@@ -33,10 +34,13 @@ Reported daily calories remain the whole-day total even when meals are filtered.
 The server decodes the fixed origin, user agent and signing key from Base64 at startup. Anyone with the source can recover these values.
 The server sends a signed JSON POST to
 `/app-interface/v1/account/password_login` and uses
-`data.token` for diary reads. The login context sends empty strings for
-`user_key`, `token`, and `device_token`. The diary request
+`data.token` and `data.user.user_key` as the Token and User-Key headers for diary reads.
+A refresh includes the previous user key in the signed context. The initial login sends empty strings for
+`user_key`, `token`, and `device_token` by default. When configured, the client sends the effective
+`Device-Token` header and copies its value into the signed JSON field
+`device_token`. The session `Token` comes from each successful login. The diary request
 is `GET /app-interface/v1/record/eating_and_sport_detail?record_on=YYYY-MM-DD`,
-authenticated using a `Token` header and basic app metadata. The parser expects
+authenticated using the session headers and basic app metadata. The parser expects
 `code: 0` with `data.record_on`, `data.eating_list`, and optional `data.nutrients`.
 Unknown response structures fail explicitly. Credentials never appear in the URL,
 and redirects are refused. No public food database or developer API key is used.
@@ -78,11 +82,28 @@ rows when a request fails. At most two upstream requests run concurrently.
 | --- | --- |
 | `UPSTREAM_USERNAME` | Account login |
 | `UPSTREAM_PASSWORD` | Account password |
+| `UPSTREAM_DEVICE_TOKEN` | Optional device identifier. Overrides Device-Token in JSON. |
+| `UPSTREAM_HEADERS_JSON` | Optional JSON object of fixed headers, e.g. `{"User-Agent":"example","App-Version":"1.0"}` |
 | `MCP_BEARER_TOKEN` | Separate required key for HTTP clients |
+| `SESSION_DB_PATH` | Local session file. Defaults to nutrition-mcp/session.db under the OS user config directory. |
 | `LISTEN_ADDR` | `127.0.0.1:8080` |
+
+JSON overrides the built-in defaults for User-Agent, UserAgent, Os-Version,
+channel, App-Device, Phone-Model, Utc-Offset, Accept-Language, Phone-Platform,
+Accept, Content-Type, App-Version, Phone-Device and App-Key. The effective
+App-Key also participates in signing. Device-Token and Anonymous-Token are
+optional additions. Names are case-insensitive and must be unique. Other
+headers (including Token, Cookie and Authorization) fail startup. Store both
+settings as secrets. Requests use the fixed upstream origin and refuse redirects.
+
 
 The service reads environment variables; it does not automatically load `.env`.
 The example file contains placeholders only.
+
+The database contains plaintext credentials (file mode 0600). Use a private
+directory per account and one process per file. The image uses /data/session.db.
+Mount a writable volume at /data for persistence across container replacement.
+The Kubernetes example uses emptyDir, which lasts for the lifetime of the pod.
 
 ## Docker and K3s
 

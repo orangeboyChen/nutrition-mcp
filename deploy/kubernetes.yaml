@@ -22,10 +22,16 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      volumes:
+        - name: session
+          emptyDir: {}
       containers:
         - name: nutrition-mcp
           # Build locally or run the manual image release workflow first.
           image: ghcr.io/orangeboychen/nutrition-mcp:0.1.0
+          volumeMounts:
+            - name: session
+              mountPath: /data
           ports:
             - name: http
               containerPort: 8080
