@@ -7,9 +7,13 @@ import (
 )
 
 type Food struct {
+	TimeType         *int     `json:"time_type,omitempty"`
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
 	Code             string   `json:"food_code,omitempty"`
+	FoodType         *int     `json:"food_type,omitempty"`
+	CustomID         *int64   `json:"custom_id,omitempty"`
+	FoodUnitID       *int64   `json:"food_unit_id,omitempty"`
 	Date             string   `json:"date"`
 	Amount           *float64 `json:"amount"`
 	Unit             string   `json:"unit"`
@@ -18,6 +22,7 @@ type Food struct {
 }
 
 type Meal struct {
+	itemsPresent     bool
 	Type             string   `json:"type"`
 	ReportedCalories *float64 `json:"reported_calories"`
 	Foods            []Food   `json:"foods"`
@@ -46,13 +51,17 @@ type rawDay struct {
 	Meals    map[string]struct {
 		Calories *float64 `json:"total_calories"`
 		Foods    []struct {
-			ID       json.RawMessage `json:"id"`
-			Name     string          `json:"food_name"`
-			Code     string          `json:"code"`
-			Date     string          `json:"record_on"`
-			Amount   *float64        `json:"amount"`
-			Unit     string          `json:"unit_name"`
-			Calories *float64        `json:"calory"`
+			TimeType   *int            `json:"time_type"`
+			ID         json.RawMessage `json:"id"`
+			Name       string          `json:"food_name"`
+			Code       string          `json:"code"`
+			FoodType   *int            `json:"food_type"`
+			CustomID   *int64          `json:"custom_id"`
+			FoodUnitID *int64          `json:"food_unit_id"`
+			Date       string          `json:"record_on"`
+			Amount     *float64        `json:"amount"`
+			Unit       string          `json:"unit_name"`
+			Calories   *float64        `json:"calory"`
 		} `json:"eating_items"`
 	} `json:"eating_list"`
 	Nutrients map[string]struct {
@@ -62,10 +71,16 @@ type rawDay struct {
 	} `json:"nutrients"`
 }
 
-var mealKeys = []struct{ raw, name string }{
-	{"breakfast", "breakfast"}, {"snack_breakfast", "morning_snack"},
-	{"lunch", "lunch"}, {"snack_lunch", "afternoon_snack"},
-	{"dinner", "dinner"}, {"snack_supper", "evening_snack"}, {"snack", "snack"},
+// The grouping identifies a meal even when its item list is empty. Preserve
+// each row's original time_type separately, including unrecognized numbers.
+// Zero disables writes for a group without a numeric mapping.
+var mealKeys = []struct {
+	raw, name string
+	timeType  int
+}{
+	{"breakfast", "breakfast", 1}, {"snack_breakfast", "morning_snack", 6},
+	{"lunch", "lunch", 2}, {"snack_lunch", "afternoon_snack", 7},
+	{"dinner", "dinner", 3}, {"snack_supper", "evening_snack", 8}, {"snack", "snack", 0},
 }
 
 func MealValid(name string) bool {
@@ -88,7 +103,7 @@ func normalize(raw rawDay, zone string, now time.Time) Day {
 		if !exists {
 			continue
 		}
-		meal := Meal{Type: key.name, ReportedCalories: m.Calories, Foods: []Food{}}
+		meal := Meal{itemsPresent: m.Foods != nil, Type: key.name, ReportedCalories: m.Calories, Foods: []Food{}}
 		for _, f := range m.Foods {
 			id := string(f.ID)
 			if strings.HasPrefix(id, `"`) {
@@ -98,7 +113,7 @@ func normalize(raw rawDay, zone string, now time.Time) Day {
 			if date == "" {
 				date = raw.Date
 			}
-			food := Food{ID: id, Name: f.Name, Code: f.Code, Date: date, Amount: f.Amount, Unit: f.Unit, ReportedCalories: f.Calories}
+			food := Food{TimeType: f.TimeType, ID: id, Name: f.Name, Code: f.Code, FoodType: f.FoodType, CustomID: f.CustomID, FoodUnitID: f.FoodUnitID, Date: date, Amount: f.Amount, Unit: f.Unit, ReportedCalories: f.Calories}
 			if f.Unit == "克" || f.Unit == "g" {
 				food.WeightGrams = f.Amount
 			}

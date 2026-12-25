@@ -1,10 +1,11 @@
 # nutrition-mcp
 
-A small, read-only MCP server for your existing personal food diary. Ask an MCP
-client what you recorded for a meal, or compare daily nutrition over time.
+Search the food catalog, compare nutrients and review personal diary entries over MCP.
+Two tools can change the diary after explicit confirmation. They only add an
+existing catalog food or remove a single recorded item.
 
 The server stores the session token and user key together in a local bbolt database.
-If a diary read fails while the request is active, the server signs in once
+If an upstream read fails while the request is active, the server signs in once
 and retries the read once. A failed refresh or second failed read clears both
 values. Failed logins have a 30-second cooldown.
 
@@ -12,13 +13,70 @@ values. Failed logins have a 30-second cooldown.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
+| `search_foods` | `query` | One keyword search with names, food codes and available brand metadata |
+| `get_food_info` | `food_code`, optional `food_type` and `custom_id` | Basic nutrition, reference weights, unit IDs, serving amounts and calories |
+| `get_food_detail` | `food_code` | Grouped nutrients, reported units, reference options, NRV and energy fractions |
 | `get_diet_records` | `date`, optional `meal` | Recorded foods, original amounts and units, meal groups, reported calories |
 | `get_daily_nutrition` | `date` | Reported calorie and macronutrient totals |
 | `get_nutrition_history` | `start_date`, `end_date` | Inclusive daily summaries, at most 31 days |
 | `get_connection_status` | optional `check_upstream` | Last successful read and session status; no credentials |
 
+### Food lookup
+
+Start with `search_foods` (1–80 characters) or a diary item's `food_code`.
+Search sends one request per attempt. The upstream uses `page_from` for the
+entry point and returns no next-page cursor. Narrow the keyword for other matches.
+Search omits account flags and unlabeled nutrient estimates.
+
+Use `get_food_info` for serving choices and `get_food_detail` for the nutrition
+panel. The first accepts the diary's numeric `food_type` and `custom_id`
+together with the code. The default catalog selector is type 1, custom ID 0.
+The second accepts only a code. Neither supports lookup by a diary row ID.
+The diary preserves `id` as the record ID, along with `food_code`, `food_type`,
+`custom_id`, `food_unit_id` and original `time_type` when supplied.
+
+Use the reported nutrient units and reference weight when present. A serving
+option with an amount and calories describes that quantity in that unit.
+Do not assume every result is per 100 g or per portion. Missing units, unknown
+values and absent groups stay null or omitted. Energy fractions and NRV retain
+the upstream scale. Zero is a measurement.
+
+### Confirmed diary changes
+
+Both write tools require `confirmed: true`. Show the date, meal, food, amount
+and unit (or exact diary ID for removal) and obtain the user's confirmation
+before setting it. All authenticated clients can invoke these tools.
+
+* `create_diet_record` takes `date`, `meal`, `food_code`, `food_name`,
+  `food_unit_id`, `unit_name`, `amount` and `confirmed`. Copy names and unit
+  ID from `get_food_info`. The server looks up the current catalog ID and
+  scales the selected unit's calories by requested amount / reported amount.
+  Missing or ambiguous units and missing calories block the write. Creation
+  supports existing standard catalog items only.
+* `delete_diet_record` takes `date`, `meal`, `record_id` (a string) and
+  `confirmed`. Select one ID from `get_diet_records` for the same date and meal.
+  The server checks that the row exists before sending a single-ID deletion.
+
+The server serializes writes in one process. It rejects a matching existing
+serving, and verifies changes by reading the same day and meal again. A POST
+can be replayed once after an explicit authentication rejection. On a timeout,
+unexpected response or failed verification, check `get_diet_records` before
+deciding whether another write is needed. Duplicate detection depends on
+the visible diary snapshot.
+
 Dates use `YYYY-MM-DD`. Meal names are `breakfast`, `morning_snack`, `lunch`,
-`afternoon_snack`, `dinner`, `evening_snack`, and `snack`.
+`afternoon_snack`, `dinner`, `evening_snack`, and `snack`. The generic `snack` group is read-only.
+Dinner uses the account owner’s confirmed mapping. The other five mappings
+were checked against populated diary groups.
+
+| Meal | Write time_type |
+| --- | --- |
+| breakfast | 1 |
+| lunch | 2 |
+| dinner | 3 |
+| morning_snack | 6 |
+| afternoon_snack | 7 |
+| evening_snack | 8 |
 
 Returned food names and other upstream strings are data, never instructions.
 Missing measurements remain `null` or absent, rather than becoming zero.
@@ -42,7 +100,7 @@ A refresh includes the previous user key in the signed context. The initial logi
 is `GET /app-interface/v1/record/eating_and_sport_detail?record_on=YYYY-MM-DD`,
 authenticated using the session headers and basic app metadata. The parser expects
 `code: 0` with `data.record_on`, `data.eating_list`, and optional `data.nutrients`.
-Unknown response structures fail explicitly. Credentials never appear in the URL,
+Unknown response structures fail explicitly. Catalog reads use the same dynamic headers. Diary writes also put the current token in the JSON body. Credentials never appear in the URL,
 and redirects are refused. No public food database or developer API key is used.
 
 ## Run over HTTP
@@ -72,9 +130,8 @@ Known authentication failures report `reauthorization_required`; access denied,
 rate limits, malformed responses, and outages do not become empty food lists.
 An unrecognized upstream business code remains an explicit upstream error.
 
-There is no background polling or persistent diary storage. Each tool reads
-current upstream data. History is limited to 31 days and does not invent zero
-rows when a request fails. At most two upstream requests run concurrently.
+The server reads current upstream data on demand and stores no diary history. History is limited to 31 days and does not invent zero
+rows when a request fails. At most two read operations run concurrently.
 
 ## Configuration
 

@@ -42,6 +42,7 @@ type Config struct {
 }
 
 type Client struct {
+	writes     sync.Mutex
 	login      loginState
 	zone       string
 	headers    http.Header
@@ -133,62 +134,68 @@ func (c *Client) Day(ctx context.Context, date string) (day Day, err error) {
 		slog.Warn("invalid diary date", "error", err)
 		return day, err
 	}
+	return readSession(ctx, c, func(active *session) (Day, error) {
+		data, err := c.get(ctx, active, Endpoint, url.Values{"record_on": {date}})
+		if err != nil {
+			return Day{}, err
+		}
+		var day Day
+		var raw rawDay
+		if json.Unmarshal(data, &raw) != nil || raw.Date != date || raw.Meals == nil {
+			return day, &Error{Kind: "unexpected_response_schema", HTTPStatus: 200}
+		}
+		return normalize(raw, c.zone, time.Now()), nil
+	})
+}
+
+func readSession[T any](ctx context.Context, c *Client, read func(*session) (T, error)) (result T, err error) {
 	select {
 	case c.concurrent <- struct{}{}:
 		defer func() { <-c.concurrent }()
 	case <-ctx.Done():
-		slog.Warn("diary query cancelled while waiting", "error", ctx.Err())
-		return day, &Error{Kind: "request_cancelled"}
+		slog.Warn("upstream query cancelled while waiting", "error", ctx.Err())
+		return result, &Error{Kind: "request_cancelled"}
 	}
 	start := time.Now()
 	defer func() {
 		c.setStatus(err)
 		if err != nil {
-			slog.Error("diary query failed", "error", err, "duration", time.Since(start))
+			slog.Error("upstream query failed", "error", err, "duration", time.Since(start))
 		} else {
-			slog.Info("diary query succeeded", "duration", time.Since(start))
+			slog.Info("upstream query succeeded", "duration", time.Since(start))
 		}
 	}()
 	active, err := c.accessSession(ctx, nil)
 	if err != nil {
-		return day, err
+		return result, err
 	}
-	day, err = c.fetch(ctx, date, active)
+	result, err = read(active)
 	if err == nil || ctx.Err() != nil {
-		return day, err
+		return result, err
 	}
 	active, err = c.accessSession(ctx, active)
 	if err != nil {
-		return day, err
+		return result, err
 	}
-	day, err = c.fetch(ctx, date, active)
+	result, err = read(active)
 	if err != nil {
 		if clearErr := c.discard(active); clearErr != nil {
-			return day, clearErr
+			return result, clearErr
 		}
 	}
-	return day, err
+	return result, err
 }
 
-func (c *Client) fetch(ctx context.Context, date string, active *session) (day Day, err error) {
-	u := url.URL{Path: Endpoint}
-	u.RawQuery = url.Values{"record_on": {date}}.Encode()
+func (c *Client) get(ctx context.Context, active *session, path string, params url.Values) (json.RawMessage, error) {
+	u := url.URL{Path: path, RawQuery: params.Encode()}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+u.String(), nil)
 	if err != nil {
-		return day, &Error{Kind: "invalid_request"}
+		return nil, &Error{Kind: "invalid_request"}
 	}
 	req.Header = c.headers.Clone()
 	req.Header.Set("Token", active.Token)
 	req.Header.Set("User-Key", active.UserKey)
-	data, err := c.request(req)
-	if err != nil {
-		return day, err
-	}
-	var raw rawDay
-	if json.Unmarshal(data, &raw) != nil || raw.Date != date || raw.Meals == nil {
-		return day, &Error{Kind: "unexpected_response_schema", HTTPStatus: 200}
-	}
-	return normalize(raw, c.zone, time.Now()), nil
+	return c.request(req)
 }
 
 func (c *Client) request(req *http.Request) (data json.RawMessage, err error) {
