@@ -30,7 +30,11 @@ func run() error {
 	}
 	username, password := os.Getenv("UPSTREAM_USERNAME"), os.Getenv("UPSTREAM_PASSWORD")
 	const zone = "Asia/Shanghai"
-	client, err := diary.New(diary.Config{Username: username, Password: password})
+	client, err := diary.New(diary.Config{
+		Username: username, Password: password,
+		DeviceToken: os.Getenv("UPSTREAM_DEVICE_TOKEN"),
+		HeadersJSON: os.Getenv("UPSTREAM_HEADERS_JSON"),
+	})
 	if err != nil {
 		return err
 	}

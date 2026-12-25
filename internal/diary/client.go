@@ -35,8 +35,9 @@ type Status struct {
 }
 
 type Config struct {
-	Username, Password string
-	HTTPClient         *http.Client
+	Username, Password       string
+	DeviceToken, HeadersJSON string
+	HTTPClient               *http.Client
 }
 
 type Client struct {
@@ -68,6 +69,9 @@ func New(cfg Config) (*Client, error) {
 	h.Set("App-Version", "15.12.1")
 	h.Set("Phone-Device", "iPhone16,1")
 	h.Set("App-Key", "one")
+	if err := configureHeaders(h, cfg); err != nil {
+		return nil, err
+	}
 	hc := &http.Client{Timeout: 15 * time.Second}
 	if cfg.HTTPClient != nil {
 		*hc = *cfg.HTTPClient

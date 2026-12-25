@@ -34,7 +34,9 @@ The server decodes the fixed origin, user agent and signing key from Base64 at s
 The server sends a signed JSON POST to
 `/app-interface/v1/account/password_login` and uses
 `data.token` for diary reads. The login context sends empty strings for
-`user_key`, `token`, and `device_token`. The diary request
+`user_key`, `token`, and `device_token` by default. When configured, the client sends the effective
+`Device-Token` header and copies its value into the signed JSON field
+`device_token`. The session `Token` comes from each successful login. The diary request
 is `GET /app-interface/v1/record/eating_and_sport_detail?record_on=YYYY-MM-DD`,
 authenticated using a `Token` header and basic app metadata. The parser expects
 `code: 0` with `data.record_on`, `data.eating_list`, and optional `data.nutrients`.
@@ -78,8 +80,19 @@ rows when a request fails. At most two upstream requests run concurrently.
 | --- | --- |
 | `UPSTREAM_USERNAME` | Account login |
 | `UPSTREAM_PASSWORD` | Account password |
+| `UPSTREAM_DEVICE_TOKEN` | Optional device identifier. Overrides Device-Token in JSON. |
+| `UPSTREAM_HEADERS_JSON` | Optional JSON object of fixed headers, e.g. `{"User-Agent":"example","App-Version":"1.0"}` |
 | `MCP_BEARER_TOKEN` | Separate required key for HTTP clients |
 | `LISTEN_ADDR` | `127.0.0.1:8080` |
+
+JSON overrides the built-in defaults for User-Agent, UserAgent, Os-Version,
+channel, App-Device, Phone-Model, Utc-Offset, Accept-Language, Phone-Platform,
+Accept, Content-Type, App-Version, Phone-Device and App-Key. The effective
+App-Key also participates in signing. Device-Token and Anonymous-Token are
+optional additions. Names are case-insensitive and must be unique. Other
+headers (including Token, Cookie and Authorization) fail startup. Store both
+settings as secrets. Requests use the fixed upstream origin and refuse redirects.
+
 
 The service reads environment variables; it does not automatically load `.env`.
 The example file contains placeholders only.

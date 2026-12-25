@@ -61,7 +61,7 @@ func (c *Client) passwordLogin(ctx context.Context) (string, error) {
 		Login       string `json:"login"`
 		Token       string `json:"token"`
 		DeviceToken string `json:"device_token"`
-	}{c.login.password, "", c.login.username, "", ""}
+	}{c.login.password, "", c.login.username, "", c.headers.Get("Device-Token")}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
