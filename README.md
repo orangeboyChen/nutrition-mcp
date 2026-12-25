@@ -53,12 +53,26 @@ before setting it. All authenticated clients can invoke these tools.
   scales the selected unit's calories by requested amount / reported amount.
   Missing or ambiguous units and missing calories block the write. Creation
   supports existing standard catalog items only.
+  Without `replace_record_id`, an existing serving of that food and unit in
+  the same meal blocks the POST, even at a different quantity. If the user
+  wants an additional entry, explain the conflict and leave the row intact.
+* To adjust a serving, read `get_diet_records` and show the exact record ID,
+  date, meal, food, unit, old quantity and new total. After explicit approval
+  call `create_diet_record` with the same fields plus `replace_record_id` (the
+  string diary ID). Set `amount` to the **final total**. For example, to add
+  half a serving to two, confirm the new total of 2.5. A missing, ambiguous
+  or mismatched target stops the request. An already correct total returns
+  `action: unchanged` without a POST.
 * `delete_diet_record` takes `date`, `meal`, `record_id` (a string) and
   `confirmed`. Select one ID from `get_diet_records` for the same date and meal.
   The server checks that the row exists before sending a single-ID deletion.
 
-The server serializes writes in one process. It rejects a matching existing
-serving, and verifies changes by reading the same day and meal again. A POST
+The server serializes writes in one process. The upstream may update an
+existing row in place and does not take a target ID for this operation.
+The server checks the target before writing and verifies the response against
+the same date and meal afterward. A verified `created` result requires a new
+ID, `updated` requires the selected ID, and `deleted` requires its absence.
+External clients can still race the snapshot checks. A POST
 can be replayed once after an explicit authentication rejection. On a timeout,
 unexpected response or failed verification, check `get_diet_records` before
 deciding whether another write is needed. Duplicate detection depends on

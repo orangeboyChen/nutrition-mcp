@@ -19,14 +19,15 @@ const (
 var errWriteUncertain = errors.New("write outcome uncertain; check get_diet_records before any further write")
 
 type CreateArgs struct {
-	Date      string  `json:"date" jsonschema:"YYYY-MM-DD"`
-	Meal      string  `json:"meal" jsonschema:"breakfast, lunch, dinner, morning_snack, afternoon_snack or evening_snack"`
-	Code      string  `json:"food_code"`
-	Name      string  `json:"food_name" jsonschema:"Exact name confirmed from get_food_info"`
-	UnitID    int64   `json:"food_unit_id" jsonschema:"Exact serving ID from get_food_info, including zero when listed"`
-	UnitName  string  `json:"unit_name" jsonschema:"Exact confirmed unit name"`
-	Amount    float64 `json:"amount" jsonschema:"Positive quantity in the selected unit"`
-	Confirmed bool    `json:"confirmed" jsonschema:"Only true after explicit user confirmation of the date, meal, food and quantity with unit"`
+	ReplaceRecordID *string `json:"replace_record_id,omitempty" jsonschema:"Only for a confirmed replacement: exact diary ID from get_diet_records. Amount is the new total, never an increment."`
+	Date            string  `json:"date" jsonschema:"YYYY-MM-DD"`
+	Meal            string  `json:"meal" jsonschema:"breakfast, lunch, dinner, morning_snack, afternoon_snack or evening_snack"`
+	Code            string  `json:"food_code"`
+	Name            string  `json:"food_name" jsonschema:"Exact name confirmed from get_food_info"`
+	UnitID          int64   `json:"food_unit_id" jsonschema:"Exact serving ID from get_food_info, including zero when listed"`
+	UnitName        string  `json:"unit_name" jsonschema:"Exact confirmed unit name"`
+	Amount          float64 `json:"amount" jsonschema:"Positive quantity in the selected unit"`
+	Confirmed       bool    `json:"confirmed" jsonschema:"Only true after confirmation of date, meal, food and amount with unit. For replacement also confirm the record ID and change from the current amount to the final total."`
 }
 
 type DeleteArgs struct {
@@ -37,6 +38,7 @@ type DeleteArgs struct {
 }
 
 type Change struct {
+	Action   string `json:"action"`
 	Date     string `json:"date"`
 	Meal     string `json:"meal"`
 	ID       string `json:"record_id"`
@@ -53,7 +55,7 @@ func mealType(name string) int {
 	return 0
 }
 
-func (c *Client) readMeal(ctx context.Context, date, meal string) ([]Food, error) {
+func (c *Client) readMeal(ctx context.Context, date, meal string) (map[string]Food, error) {
 	day, err := c.Day(ctx, date)
 	if err != nil {
 		return nil, err
@@ -63,19 +65,63 @@ func (c *Client) readMeal(ctx context.Context, date, meal string) ([]Food, error
 			if !m.itemsPresent {
 				return nil, schemaError
 			}
+			rows := make(map[string]Food, len(m.Foods))
 			for _, f := range m.Foods {
+				if _, duplicate := rows[f.ID]; duplicate {
+					return nil, schemaError
+				}
 				if f.Date != date || f.ID == "" || (f.TimeType != nil && mealType(meal) != 0 && *f.TimeType != mealType(meal)) {
 					return nil, schemaError
 				}
+				rows[f.ID] = f
 			}
-			return m.Foods, nil
+			return rows, nil
 		}
 	}
 	return nil, schemaError
 }
 
-func sameServing(f Food, a CreateArgs) bool {
-	return f.Code == a.Code && f.Amount != nil && *f.Amount == a.Amount && f.Unit == a.UnitName && (f.FoodUnitID == nil || *f.FoodUnitID == a.UnitID)
+// The upstream selects the row, not the caller. An ID is a local
+// precondition and must never be used to break a tie between matching rows.
+func findServing(rows map[string]Food, a CreateArgs) (*Food, error) {
+	var match *Food
+	for _, f := range rows {
+		if f.Code != a.Code {
+			continue
+		}
+		if f.FoodUnitID == nil || f.Unit == "" || f.Amount == nil {
+			return nil, errors.New("incomplete serving identity; check get_diet_records")
+		}
+		if *f.FoodUnitID != a.UnitID && f.Unit != a.UnitName {
+			continue
+		}
+		if match != nil || *f.FoodUnitID != a.UnitID || f.Unit != a.UnitName || (f.FoodType != nil && *f.FoodType != 1) {
+			return nil, errors.New("ambiguous serving; check get_diet_records")
+		}
+		match = &f
+	}
+	return match, nil
+}
+
+// Another unit must not have been converted or removed by an upsert.
+func otherServingsIntact(before, after map[string]Food, a CreateArgs) bool {
+	for id, old := range before {
+		if old.Code != a.Code || (a.ReplaceRecordID != nil && id == *a.ReplaceRecordID) {
+			continue
+		}
+		row, ok := after[id]
+		if !ok || row.Code != old.Code || row.Unit != old.Unit || row.FoodUnitID == nil || old.FoodUnitID == nil || *row.FoodUnitID != *old.FoodUnitID {
+			return false
+		}
+		if row.Amount == nil || old.Amount == nil || *row.Amount != *old.Amount {
+			return false
+		}
+	}
+	return true
+}
+
+func (a CreateArgs) verifiedChange(id, action string) Change {
+	return Change{Date: a.Date, Meal: a.Meal, ID: id, Action: action, Verified: true}
 }
 
 func servingCalories(info FoodInfo, a CreateArgs) (float64, error) {
@@ -112,6 +158,12 @@ func (c *Client) CreateDietRecord(ctx context.Context, a CreateArgs) (Change, er
 	if !foodCode.MatchString(a.Code) || strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.UnitName) == "" || a.UnitID < 0 || a.Amount <= 0 || math.IsNaN(a.Amount) || math.IsInf(a.Amount, 0) {
 		return Change{}, errors.New("invalid meal, food, serving or quantity")
 	}
+	if a.ReplaceRecordID != nil {
+		id, err := strconv.ParseInt(*a.ReplaceRecordID, 10, 64)
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != *a.ReplaceRecordID {
+			return Change{}, errors.New("invalid replacement record ID")
+		}
+	}
 	c.writes.Lock()
 	defer c.writes.Unlock()
 	info, err := c.FoodInfo(ctx, InfoArgs{Code: a.Code})
@@ -137,9 +189,20 @@ func (c *Client) CreateDietRecord(ctx context.Context, a CreateArgs) (Change, er
 	if err != nil {
 		return Change{}, err
 	}
-	for _, f := range before {
-		if sameServing(f, a) {
-			return Change{}, errors.New("matching serving already recorded; check the diary")
+	existing, err := findServing(before, a)
+	if err != nil {
+		return Change{}, err
+	}
+	if a.ReplaceRecordID == nil {
+		if existing != nil {
+			return Change{}, errors.New("serving already exists; read get_diet_records and obtain explicit confirmation to replace its total using replace_record_id")
+		}
+	} else {
+		if existing == nil || existing.ID != *a.ReplaceRecordID {
+			return Change{}, errors.New("replacement ID does not match this date, meal, food and unit")
+		}
+		if *existing.Amount == a.Amount {
+			return a.verifiedChange(existing.ID, "unchanged"), nil
 		}
 	}
 	payload := map[string]any{
@@ -161,28 +224,42 @@ func (c *Client) CreateDietRecord(ctx context.Context, a CreateArgs) (Change, er
 	}
 	var response struct {
 		Eat struct {
-			ID   int64  `json:"id"`
-			Date string `json:"record_on"`
-			Type int    `json:"time_type"`
-			Code string `json:"food_code"`
+			ID       int64    `json:"id"`
+			Date     string   `json:"record_on"`
+			Type     int      `json:"time_type"`
+			Amount   *float64 `json:"amount"`
+			UnitID   *int64   `json:"unit_id"`
+			UnitName *string  `json:"unit_name"`
+			Code     string   `json:"food_code"`
 		} `json:"eat"`
 	}
 	after, readErr := c.readMeal(ctx, a.Date, a.Meal)
-	if readErr != nil || json.Unmarshal(data, &response) != nil || response.Eat.ID <= 0 || response.Eat.Date != a.Date || response.Eat.Type != mealType(a.Meal) || response.Eat.Code != a.Code {
+	if readErr != nil || json.Unmarshal(data, &response) != nil {
 		return Change{}, errWriteUncertain
 	}
-	recordID := strconv.FormatInt(response.Eat.ID, 10)
-	for _, f := range before {
-		if f.ID == recordID {
+	eat := response.Eat
+	if eat.ID <= 0 || eat.Date != a.Date || eat.Type != mealType(a.Meal) || eat.Code != a.Code ||
+		(eat.Amount != nil && *eat.Amount != a.Amount) ||
+		(eat.UnitID != nil && *eat.UnitID != a.UnitID) ||
+		(eat.UnitName != nil && *eat.UnitName != a.UnitName) {
+		return Change{}, errWriteUncertain
+	}
+	recordID := strconv.FormatInt(eat.ID, 10)
+	matched, err := findServing(after, a)
+	if err != nil || matched == nil || matched.ID != recordID || *matched.Amount != a.Amount ||
+		!otherServingsIntact(before, after, a) {
+		return Change{}, errWriteUncertain
+	}
+	if existing != nil {
+		if recordID != existing.ID {
 			return Change{}, errWriteUncertain
 		}
+		return a.verifiedChange(recordID, "updated"), nil
 	}
-	for _, f := range after {
-		if f.ID == recordID && f.FoodUnitID != nil && sameServing(f, a) {
-			return Change{Date: a.Date, Meal: a.Meal, ID: recordID, Verified: true}, nil
-		}
+	if _, reused := before[recordID]; reused {
+		return Change{}, errWriteUncertain
 	}
-	return Change{}, errWriteUncertain
+	return a.verifiedChange(recordID, "created"), nil
 }
 
 func (c *Client) DeleteDietRecord(ctx context.Context, a DeleteArgs) (Change, error) {
@@ -202,13 +279,7 @@ func (c *Client) DeleteDietRecord(ctx context.Context, a DeleteArgs) (Change, er
 	if err != nil {
 		return Change{}, err
 	}
-	found := 0
-	for _, f := range before {
-		if f.ID == a.ID {
-			found++
-		}
-	}
-	if found != 1 {
+	if _, found := before[a.ID]; !found {
 		return Change{}, errors.New("record ID not uniquely present in the requested meal")
 	}
 	_, err = c.postOnce(ctx, deletePath, map[string]any{"record_on": a.Date, "ids": []int64{id}})
@@ -219,12 +290,10 @@ func (c *Client) DeleteDietRecord(ctx context.Context, a DeleteArgs) (Change, er
 	if readErr != nil || err != nil {
 		return Change{}, errWriteUncertain
 	}
-	for _, f := range after {
-		if f.ID == a.ID {
-			return Change{}, errWriteUncertain
-		}
+	if _, present := after[a.ID]; present {
+		return Change{}, errWriteUncertain
 	}
-	return Change{Date: a.Date, Meal: a.Meal, ID: a.ID, Verified: true}, nil
+	return Change{Date: a.Date, Meal: a.Meal, ID: a.ID, Action: "deleted", Verified: true}, nil
 }
 
 // Only an explicit authentication rejection permits replay. Never pass a

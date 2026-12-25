@@ -70,7 +70,7 @@ func New(reader Reader, zone string) *mcp.Server {
 	writeTool := func(name, desc string, destructive bool) *mcp.Tool {
 		return &mcp.Tool{Name: name, Description: desc, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &destructive, IdempotentHint: false}}
 	}
-	mcp.AddTool(s, writeTool("create_diet_record", "Add one existing catalog food to the personal diary. Show date, meal, food and amount with unit and obtain confirmation first. Check the diary after uncertain results; never blindly retry.", false), func(ctx context.Context, _ *mcp.CallToolRequest, a diary.CreateArgs) (*mcp.CallToolResult, diary.Change, error) {
+	mcp.AddTool(s, writeTool("create_diet_record", "Add a catalog serving. Only set replace_record_id to replace an existing serving after showing its diary ID, date, meal, food, old and new total with unit and getting explicit confirmation. Never convert a request for an additional entry into a replacement. Check the diary after uncertain results; never blindly retry.", true), func(ctx context.Context, _ *mcp.CallToolRequest, a diary.CreateArgs) (*mcp.CallToolResult, diary.Change, error) {
 		result, err := reader.CreateDietRecord(ctx, a)
 		return nil, result, err
 	})
