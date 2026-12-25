@@ -20,12 +20,16 @@ func snapshot(group, rows string) (*http.Response, error) {
 	return reply(fmt.Sprintf(`{"record_on":"2026-01-02","eating_list":{"%s":{"eating_items":[%s]}}}`, group, rows))
 }
 
+func typedEntry(kind int) string {
+	return fmt.Sprintf(`{"time_type":%d,%s`, kind, entry[1:])
+}
+
 func TestCreateMeals(t *testing.T) {
 	for _, test := range []struct {
 		name, raw string
 		kind      int
 	}{
-		{"breakfast", "breakfast", 1}, {"lunch", "lunch", 2},
+		{"breakfast", "breakfast", 1}, {"lunch", "lunch", 2}, {"dinner", "dinner", 3},
 		{"morning_snack", "snack_breakfast", 6}, {"afternoon_snack", "snack_lunch", 7}, {"evening_snack", "snack_supper", 8},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -41,7 +45,7 @@ func TestCreateMeals(t *testing.T) {
 					if writes == 0 {
 						return snapshot(test.raw, "")
 					}
-					return snapshot(test.raw, entry)
+					return snapshot(test.raw, typedEntry(test.kind))
 				case createPath:
 					writes++
 					var payload map[string]any
@@ -66,19 +70,19 @@ func TestCreateMeals(t *testing.T) {
 	}
 }
 
-func TestDinnerIsReadOnly(t *testing.T) {
+func TestGenericSnackIsReadOnly(t *testing.T) {
 	ctx := context.Background()
 	c := newTestClient(t, func(r *http.Request) (*http.Response, error) {
 		t.Fatal("unverified meal must fail before network access")
 		return nil, nil
 	})
 	a := exampleCreate()
-	a.Meal = "dinner"
+	a.Meal = "snack"
 	if _, err := c.CreateDietRecord(ctx, a); err == nil {
-		t.Fatal("unverified dinner creation")
+		t.Fatal("generic snack creation")
 	}
 	if _, err := c.DeleteDietRecord(ctx, DeleteArgs{Date: a.Date, Meal: a.Meal, ID: "555", Confirmed: true}); err == nil {
-		t.Fatal("unverified dinner deletion")
+		t.Fatal("generic snack deletion")
 	}
 }
 
@@ -127,12 +131,12 @@ func TestDeleteAndUnknownOutcome(t *testing.T) {
 				case Endpoint:
 					reads++
 					if scenario == "wrong meal" {
-						return snapshot("dinner", entry)
+						return snapshot("breakfast", entry)
 					}
 					if scenario == "missing" || (posts > 0 && scenario != "unchanged") {
-						return snapshot("lunch", `{"id":888}`)
+						return snapshot("dinner", `{"id":888}`)
 					}
-					return snapshot("lunch", entry+`,{"id":888}`)
+					return snapshot("dinner", typedEntry(3)+`,{"id":888}`)
 				case loginPath:
 					logins++
 					return reply(`{"token":"fresh","user":{"user_key":"next"}}`)
@@ -166,7 +170,7 @@ func TestDeleteAndUnknownOutcome(t *testing.T) {
 				t.Fatal("unexpected request")
 				return nil, nil
 			})
-			result, err := c.DeleteDietRecord(context.Background(), DeleteArgs{Date: "2026-01-02", Meal: "lunch", ID: "555", Confirmed: true})
+			result, err := c.DeleteDietRecord(context.Background(), DeleteArgs{Date: "2026-01-02", Meal: "dinner", ID: "555", Confirmed: true})
 			switch scenario {
 			case "ok", "refresh":
 				if err != nil || result.ID != "555" || !result.Verified || reads != 2 || posts != 1+logins || logins > 1 {

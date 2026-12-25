@@ -20,7 +20,7 @@ var errWriteUncertain = errors.New("write outcome uncertain; check get_diet_reco
 
 type CreateArgs struct {
 	Date      string  `json:"date" jsonschema:"YYYY-MM-DD"`
-	Meal      string  `json:"meal" jsonschema:"breakfast, lunch, morning_snack, afternoon_snack or evening_snack"`
+	Meal      string  `json:"meal" jsonschema:"breakfast, lunch, dinner, morning_snack, afternoon_snack or evening_snack"`
 	Code      string  `json:"food_code"`
 	Name      string  `json:"food_name" jsonschema:"Exact name confirmed from get_food_info"`
 	UnitID    int64   `json:"food_unit_id" jsonschema:"Exact serving ID from get_food_info, including zero when listed"`
@@ -31,7 +31,7 @@ type CreateArgs struct {
 
 type DeleteArgs struct {
 	Date      string `json:"date" jsonschema:"YYYY-MM-DD"`
-	Meal      string `json:"meal" jsonschema:"Verified meal from get_diet_records; dinner and generic snack are read-only"`
+	Meal      string `json:"meal" jsonschema:"Verified meal from get_diet_records; generic snack is read-only"`
 	ID        string `json:"record_id" jsonschema:"One diary item id from get_diet_records, never a food code"`
 	Confirmed bool   `json:"confirmed" jsonschema:"Only true after explicit user confirmation of date, meal, food and record ID"`
 }

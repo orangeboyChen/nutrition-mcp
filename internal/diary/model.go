@@ -73,14 +73,14 @@ type rawDay struct {
 
 // The grouping identifies a meal even when its item list is empty. Preserve
 // each row's original time_type separately, including unrecognized numbers.
-// Dinner has no verified numeric mapping. Zero disables writes.
+// Zero disables writes for a group without a numeric mapping.
 var mealKeys = []struct {
 	raw, name string
 	timeType  int
 }{
 	{"breakfast", "breakfast", 1}, {"snack_breakfast", "morning_snack", 6},
 	{"lunch", "lunch", 2}, {"snack_lunch", "afternoon_snack", 7},
-	{"dinner", "dinner", 0}, {"snack_supper", "evening_snack", 8}, {"snack", "snack", 0},
+	{"dinner", "dinner", 3}, {"snack_supper", "evening_snack", 8}, {"snack", "snack", 0},
 }
 
 func MealValid(name string) bool {
