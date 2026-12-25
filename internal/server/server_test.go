@@ -95,7 +95,7 @@ func TestMCPToolContract(t *testing.T) {
 		t.Fatal("unexpected tool count")
 	}
 	for _, tool := range list.Tools {
-		if strings.HasSuffix(tool.Name, "_diet_record") && (tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint != (tool.Name == "delete_diet_record") || tool.Annotations.IdempotentHint) {
+		if strings.HasSuffix(tool.Name, "_diet_record") && (tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint || tool.Annotations.IdempotentHint) {
 			t.Fatal("wrong write annotations")
 		}
 		write := tool.Name == "create_diet_record" || tool.Name == "delete_diet_record"
@@ -179,18 +179,8 @@ func TestHTTPAuthenticationAndHealth(t *testing.T) {
 		}
 	}
 	// Test a full Streamable HTTP initialize/list/call exchange through bearer middleware.
-	ts := httptest.NewServer(h)
-	defer ts.Close()
-	hc := ts.Client()
-	hc.Transport = authTransport{base: hc.Transport}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "http-test", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: hc}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
-	if _, err := cs.ListTools(ctx, nil); err != nil {
+	cs := connectHTTP(t, h)
+	if _, err := cs.ListTools(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for name, args := range map[string]any{"search_foods": map[string]any{"query": "example"}, "get_food_info": map[string]any{"food_code": "demo", "food_type": 1, "custom_id": 0}, "get_food_detail": map[string]any{"food_code": "demo"}} {
@@ -223,6 +213,22 @@ func TestHTTPAuthenticationAndHealth(t *testing.T) {
 	if strings.Contains(string(encoded), "synthetic-mcp-key") {
 		t.Fatal("bearer leaked")
 	}
+}
+
+func connectHTTP(t *testing.T, h http.Handler) *mcp.ClientSession {
+	t.Helper()
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	hc := ts.Client()
+	hc.Transport = authTransport{base: hc.Transport}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "http-test", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: hc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
 }
 
 type authTransport struct{ base http.RoundTripper }
