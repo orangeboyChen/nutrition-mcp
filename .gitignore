@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+/bin/
+/coverage.out
+/private/
+*.har
+*.ipa
+*.apk
+*.dex
+*.token
+*.secret
+.DS_Store
