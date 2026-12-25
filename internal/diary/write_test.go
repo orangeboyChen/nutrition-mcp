@@ -25,7 +25,7 @@ func TestCreateMeals(t *testing.T) {
 		name, raw string
 		kind      int
 	}{
-		{"breakfast", "breakfast", 1}, {"lunch", "lunch", 2}, {"dinner", "dinner", 3},
+		{"breakfast", "breakfast", 1}, {"lunch", "lunch", 2},
 		{"morning_snack", "snack_breakfast", 6}, {"afternoon_snack", "snack_lunch", 7}, {"evening_snack", "snack_supper", 8},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -63,6 +63,22 @@ func TestCreateMeals(t *testing.T) {
 				t.Fatal("replayed duplicate")
 			}
 		})
+	}
+}
+
+func TestDinnerIsReadOnly(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t, func(r *http.Request) (*http.Response, error) {
+		t.Fatal("unverified meal must fail before network access")
+		return nil, nil
+	})
+	a := exampleCreate()
+	a.Meal = "dinner"
+	if _, err := c.CreateDietRecord(ctx, a); err == nil {
+		t.Fatal("unverified dinner creation")
+	}
+	if _, err := c.DeleteDietRecord(ctx, DeleteArgs{Date: a.Date, Meal: a.Meal, ID: "555", Confirmed: true}); err == nil {
+		t.Fatal("unverified dinner deletion")
 	}
 }
 
@@ -178,17 +194,17 @@ func TestUnknownMealTypePreserved(t *testing.T) {
 		if r.URL.Path != Endpoint {
 			t.Fatal("unexpected write")
 		}
-		return snapshot("dinner", `{"id":91,"time_type":93,"code":"demo","food_type":9,"custom_id":44,"food_unit_id":32}`)
+		return snapshot("lunch", `{"id":91,"time_type":93,"code":"demo","food_type":9,"custom_id":44,"food_unit_id":32}`)
 	})
 	day, err := c.Day(context.Background(), "2026-01-02")
-	if err != nil || len(day.Meals) != 1 || day.Meals[0].Type != "dinner" || len(day.Meals[0].Foods) != 1 {
+	if err != nil || len(day.Meals) != 1 || day.Meals[0].Type != "lunch" || len(day.Meals[0].Foods) != 1 {
 		t.Fatal("unrecognized type hid record")
 	}
 	f := day.Meals[0].Foods[0]
 	if f.TimeType == nil || *f.TimeType != 93 || f.ID != "91" || f.Code != "demo" || *f.FoodType != 9 || *f.CustomID != 44 || *f.FoodUnitID != 32 {
 		t.Fatal("lost identifiers")
 	}
-	if _, err := c.DeleteDietRecord(context.Background(), DeleteArgs{Date: day.Date, Meal: "dinner", ID: f.ID, Confirmed: true}); err == nil {
+	if _, err := c.DeleteDietRecord(context.Background(), DeleteArgs{Date: day.Date, Meal: "lunch", ID: f.ID, Confirmed: true}); err == nil {
 		t.Fatal("unknown time type accepted")
 	}
 }

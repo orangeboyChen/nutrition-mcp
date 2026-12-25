@@ -65,13 +65,17 @@ deciding whether another write is needed. Duplicate detection depends on
 the visible diary snapshot.
 
 Dates use `YYYY-MM-DD`. Meal names are `breakfast`, `morning_snack`, `lunch`,
-`afternoon_snack`, `dinner`, `evening_snack`, and `snack`. The generic `snack` group is read-only.
+`afternoon_snack`, `dinner`, `evening_snack`, and `snack`. Both `dinner` and the generic `snack` group
+are read-only. The dinner group had no rows with an explicit numeric type.
+The proposed value 3 is unverified and is never sent for dinner. Both write
+tools reject unmapped meals before contacting the upstream. Reads preserve
+unknown item types in their original groups.
 
 | Meal | Write time_type |
 | --- | --- |
 | breakfast | 1 |
 | lunch | 2 |
-| dinner | 3 |
+| dinner | unknown (read-only) |
 | morning_snack | 6 |
 | afternoon_snack | 7 |
 | evening_snack | 8 |
