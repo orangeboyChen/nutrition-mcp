@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+private
+bin
+*.har
+*.token
+*.secret
+*.apk
+*.ipa
+*.dex
+coverage.out

@@ -1,0 +1,91 @@
+# Create the nutrition-mcp-config and nutrition-mcp-secrets objects separately.
+# See README.md. This manifest intentionally contains no account credentials.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nutrition-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nutrition-mcp
+  template:
+    metadata:
+      labels:
+        app: nutrition-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nutrition-mcp
+          # Build locally or run the manual image release workflow first.
+          image: ghcr.io/orangeboychen/nutrition-mcp:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: nutrition-mcp-config
+          env:
+            - name: LISTEN_ADDR
+              value: :8080
+            - name: MCP_TRANSPORT
+              value: http
+            - name: UPSTREAM_TOKEN_FILE
+              value: /run/secrets/upstream/token
+            - name: MCP_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nutrition-mcp-secrets
+                  key: mcp-bearer
+          volumeMounts:
+            - name: upstream-session
+              mountPath: /run/secrets/upstream
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: upstream-session
+          secret:
+            secretName: nutrition-mcp-secrets
+            defaultMode: 0440
+            items:
+              - key: upstream-token
+                path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nutrition-mcp
+spec:
+  selector:
+    app: nutrition-mcp
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
