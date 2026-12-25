@@ -25,7 +25,7 @@ func newTestClient(t *testing.T, fn roundTrip) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.login.token = "synthetic-session-token"
+	c.login.current = &session{Token: "synthetic-session-token", UserKey: "synthetic-key"}
 	return c
 }
 
@@ -84,7 +84,10 @@ func TestFailuresDoNotLeakResponseOrSession(t *testing.T) {
 		{"oversized", 200, strings.Repeat("x", maxResponse+1), "response_too_large"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			c := newTestClient(t, func(*http.Request) (*http.Response, error) {
+			c := newTestClient(t, func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == loginPath {
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":0,"data":{"token":"fresh","user":{"user_key":"key"}}}`))}, nil
+				}
 				return &http.Response{StatusCode: test.status, Body: io.NopCloser(strings.NewReader(test.body))}, nil
 			})
 			_, err := c.Day(context.Background(), "2026-01-02")
@@ -141,12 +144,12 @@ func TestLoginAndRefresh(t *testing.T) {
 			logins++
 			var payload map[string]string
 			if r.Method != "POST" || r.Header.Get("User-Agent") != userAgent || r.Header.Get("Token") != "" ||
-				json.NewDecoder(r.Body).Decode(&payload) != nil || payload["app_key"] != "one" || payload["sign"] != "vCSFgKn/9ecR6DBuTEHhNz8bYLc=" || payload["context_params"] != "eyJwYXNzd29yZCI6InRlc3QiLCJ1c2VyX2tleSI6IiIsImxvZ2luIjoiZGVtbyIsInRva2VuIjoiIiwiZGV2aWNlX3Rva2VuIjoiIn0=" {
+				json.NewDecoder(r.Body).Decode(&payload) != nil || payload["app_key"] != "one" || logins == 1 && payload["sign"] != "vCSFgKn/9ecR6DBuTEHhNz8bYLc=" || logins == 1 && payload["context_params"] != "eyJwYXNzd29yZCI6InRlc3QiLCJ1c2VyX2tleSI6IiIsImxvZ2luIjoiZGVtbyIsInRva2VuIjoiIiwiZGV2aWNlX3Rva2VuIjoiIn0=" {
 				t.Fatal("unexpected signed login")
 			}
-			body = `{"code":0,"data":{"token":"first"}}`
+			body = `{"code":0,"data":{"token":"first","user":{"user_key":"key-first"}}}`
 			if logins == 2 {
-				body = `{"code":0,"data":{"token":"second"}}`
+				body = `{"code":0,"data":{"token":"second","user":{"user_key":"key-second"}}}`
 			}
 		} else {
 			reads++
@@ -159,7 +162,7 @@ func TestLoginAndRefresh(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	c.login.token = ""
+	c.login.current = nil
 	for range 3 {
 		if _, err := c.Day(context.Background(), "2026-01-02"); err != nil {
 			t.Fatal(err)
@@ -180,7 +183,7 @@ func TestLoginFailureLogsAndCooldown(t *testing.T) {
 		calls++
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":456,"message":"private-response"}`))}, nil
 	})
-	c.login.token = ""
+	c.login.current = nil
 	c.login.password = "private-password"
 	for range 2 {
 		if _, err := c.Day(context.Background(), "2026-01-02"); err == nil {

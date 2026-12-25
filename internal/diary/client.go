@@ -37,6 +37,7 @@ type Status struct {
 type Config struct {
 	Username, Password       string
 	DeviceToken, HeadersJSON string
+	SessionDB                string
 	HTTPClient               *http.Client
 }
 
@@ -80,7 +81,11 @@ func New(cfg Config) (*Client, error) {
 		hc.Timeout = 15 * time.Second
 	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{login: loginState{username: cfg.Username, password: cfg.Password}, zone: "Asia/Shanghai", headers: h, http: hc, status: Status{State: "unchecked"}, concurrent: make(chan struct{}, 2)}, nil
+	client := &Client{login: loginState{username: cfg.Username, password: cfg.Password}, zone: "Asia/Shanghai", headers: h, http: hc, status: Status{State: "unchecked"}, concurrent: make(chan struct{}, 2)}
+	if err := client.openStore(cfg.SessionDB); err != nil {
+		return nil, err
+	}
+	return client, nil
 }
 
 func ParseDate(date string) (time.Time, error) {
@@ -144,24 +149,28 @@ func (c *Client) Day(ctx context.Context, date string) (day Day, err error) {
 			slog.Info("diary query succeeded", "duration", time.Since(start))
 		}
 	}()
-	token, err := c.accessToken(ctx, "")
+	active, err := c.accessSession(ctx, nil)
 	if err != nil {
 		return day, err
 	}
-	day, err = c.fetch(ctx, date, token)
-	var api *Error
-	if errors.As(err, &api) && api.Kind == "reauthorization_required" {
-		slog.Warn("diary token rejected", "error", err)
-		token, err = c.accessToken(ctx, token)
-		if err != nil {
-			return day, err
+	day, err = c.fetch(ctx, date, active)
+	if err == nil || ctx.Err() != nil {
+		return day, err
+	}
+	active, err = c.accessSession(ctx, active)
+	if err != nil {
+		return day, err
+	}
+	day, err = c.fetch(ctx, date, active)
+	if err != nil {
+		if clearErr := c.discard(active); clearErr != nil {
+			return day, clearErr
 		}
-		return c.fetch(ctx, date, token)
 	}
 	return day, err
 }
 
-func (c *Client) fetch(ctx context.Context, date, token string) (day Day, err error) {
+func (c *Client) fetch(ctx context.Context, date string, active *session) (day Day, err error) {
 	u := url.URL{Path: Endpoint}
 	u.RawQuery = url.Values{"record_on": {date}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+u.String(), nil)
@@ -169,7 +178,8 @@ func (c *Client) fetch(ctx context.Context, date, token string) (day Day, err er
 		return day, &Error{Kind: "invalid_request"}
 	}
 	req.Header = c.headers.Clone()
-	req.Header.Set("Token", token)
+	req.Header.Set("Token", active.Token)
+	req.Header.Set("User-Key", active.UserKey)
 	data, err := c.request(req)
 	if err != nil {
 		return day, err

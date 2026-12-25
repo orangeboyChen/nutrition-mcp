@@ -65,12 +65,16 @@ func TestFixedHeadersAndRefresh(t *testing.T) {
 			mac.Write([]byte("fixture" + b["context_params"]))
 			raw, err := base64.StdEncoding.DecodeString(b["context_params"])
 			var ctx map[string]string
-			if err != nil || json.Unmarshal(raw, &ctx) != nil || ctx["device_token"] != "private-device" || ctx["token"] != "" || b["sign"] != base64.StdEncoding.EncodeToString(mac.Sum(nil)) {
+			expectedKey := ""
+			if calls == 3 {
+				expectedKey = "key-private-first"
+			}
+			if err != nil || json.Unmarshal(raw, &ctx) != nil || ctx["user_key"] != expectedKey || ctx["device_token"] != "private-device" || ctx["token"] != "" || b["sign"] != base64.StdEncoding.EncodeToString(mac.Sum(nil)) {
 				t.Fatal("signed context")
 			}
-			body = `{"code":0,"data":{"token":"private-first"}}`
+			body = `{"code":0,"data":{"token":"private-first","user":{"user_key":"key-private-first"}}}`
 			if calls == 3 {
-				body = `{"code":0,"data":{"token":"private-next"}}`
+				body = `{"code":0,"data":{"token":"private-next","user":{"user_key":"key-private-next"}}}`
 			}
 		case 2:
 			if r.Header.Get("Token") != "private-first" {

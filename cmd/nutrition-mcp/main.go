@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -30,14 +31,23 @@ func run() error {
 	}
 	username, password := os.Getenv("UPSTREAM_USERNAME"), os.Getenv("UPSTREAM_PASSWORD")
 	const zone = "Asia/Shanghai"
+	path := os.Getenv("SESSION_DB_PATH")
+	if path == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return errors.New("set SESSION_DB_PATH to a writable file location")
+		}
+		path = filepath.Join(dir, "nutrition-mcp", "session.db")
+	}
 	client, err := diary.New(diary.Config{
-		Username: username, Password: password,
+		SessionDB: path, Username: username, Password: password,
 		DeviceToken: os.Getenv("UPSTREAM_DEVICE_TOKEN"),
 		HeadersJSON: os.Getenv("UPSTREAM_HEADERS_JSON"),
 	})
 	if err != nil {
 		return err
 	}
+	defer client.Close()
 	s := server.New(client, zone)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
