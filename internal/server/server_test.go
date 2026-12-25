@@ -21,6 +21,27 @@ type fakeReader struct {
 	fail  string
 }
 
+func (f *fakeReader) SearchFoods(_ context.Context, a diary.SearchArgs) (diary.SearchResult, error) {
+	return diary.SearchResult{Foods: []diary.Match{{Code: "demo", Name: "Example"}}}, nil
+}
+func (f *fakeReader) FoodInfo(_ context.Context, a diary.InfoArgs) (diary.FoodInfo, error) {
+	return diary.FoodInfo{Code: a.Code, Name: "Example"}, nil
+}
+func (f *fakeReader) FoodDetail(_ context.Context, a diary.DetailArgs) (diary.FoodDetail, error) {
+	return diary.FoodDetail{Food: diary.CatalogFood{Code: a.Code, Name: "Example"}, Nutrients: map[string][]diary.NutrientEntry{}}, nil
+}
+func (f *fakeReader) CreateDietRecord(_ context.Context, a diary.CreateArgs) (diary.Change, error) {
+	if !a.Confirmed {
+		return diary.Change{}, errors.New("confirmation required")
+	}
+	return diary.Change{ID: "99", Verified: true}, nil
+}
+func (f *fakeReader) DeleteDietRecord(_ context.Context, a diary.DeleteArgs) (diary.Change, error) {
+	if !a.Confirmed {
+		return diary.Change{}, errors.New("confirmation required")
+	}
+	return diary.Change{ID: a.ID, Verified: true}, nil
+}
 func (f *fakeReader) Status() diary.Status { return diary.Status{State: "unchecked"} }
 func (f *fakeReader) Day(_ context.Context, date string) (diary.Day, error) {
 	if _, err := diary.ParseDate(date); err != nil {
@@ -69,13 +90,17 @@ func TestMCPToolContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"get_diet_records": true, "get_daily_nutrition": true, "get_nutrition_history": true, "get_connection_status": true}
+	want := map[string]bool{"create_diet_record": true, "delete_diet_record": true, "get_food_info": true, "get_food_detail": true, "search_foods": true, "get_diet_records": true, "get_daily_nutrition": true, "get_nutrition_history": true, "get_connection_status": true}
 	if len(list.Tools) != len(want) {
 		t.Fatal("unexpected tool count")
 	}
 	for _, tool := range list.Tools {
-		if !want[tool.Name] || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
-			t.Fatal("unexpected or writable tool")
+		if strings.HasSuffix(tool.Name, "_diet_record") && (tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint != (tool.Name == "delete_diet_record") || tool.Annotations.IdempotentHint) {
+			t.Fatal("wrong write annotations")
+		}
+		write := tool.Name == "create_diet_record" || tool.Name == "delete_diet_record"
+		if !want[tool.Name] || tool.Annotations == nil || tool.Annotations.ReadOnlyHint == write || tool.InputSchema == nil || tool.OutputSchema == nil {
+			t.Fatal("unexpected tool schema or permission")
 		}
 	}
 	r := call(t, s, "get_diet_records", map[string]any{"date": "2026-01-02", "meal": "breakfast"})
@@ -167,6 +192,28 @@ func TestHTTPAuthenticationAndHealth(t *testing.T) {
 	defer cs.Close()
 	if _, err := cs.ListTools(ctx, nil); err != nil {
 		t.Fatal(err)
+	}
+	for name, args := range map[string]any{"search_foods": map[string]any{"query": "example"}, "get_food_info": map[string]any{"food_code": "demo", "food_type": 1, "custom_id": 0}, "get_food_detail": map[string]any{"food_code": "demo"}} {
+		res := call(t, cs, name, args)
+		buf, _ := json.Marshal(res.StructuredContent)
+		if res.IsError || !strings.Contains(string(buf), `"food_code":"demo"`) {
+			t.Fatalf("HTTP %s failed: %s", name, res.Content)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"create_diet_record": {"date": "2026-01-02", "meal": "lunch", "food_code": "demo", "food_name": "Example", "food_unit_id": 0, "unit_name": "g", "amount": 2},
+		"delete_diet_record": {"date": "2026-01-02", "meal": "lunch", "record_id": "99"},
+	} {
+		args["confirmed"] = false
+		if !call(t, cs, name, args).IsError {
+			t.Fatal("unconfirmed write")
+		}
+		args["confirmed"] = true
+		result := call(t, cs, name, args)
+		encoded, _ := json.Marshal(result.StructuredContent)
+		if result.IsError || !strings.Contains(string(encoded), `"verified":true`) {
+			t.Fatal("HTTP write contract failed")
+		}
 	}
 	result := call(t, cs, "get_diet_records", map[string]any{"date": "2026-01-02"})
 	if result.IsError {
