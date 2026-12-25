@@ -49,14 +49,12 @@ type Client struct {
 	concurrent chan struct{}
 }
 
-const origin = "https://api.boohee.com"
-
 func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Username) == "" || cfg.Password == "" {
 		return nil, errors.New("UPSTREAM_USERNAME and UPSTREAM_PASSWORD are required")
 	}
 	h := http.Header{}
-	h.Set("User-Agent", "boohee/ios")
+	h.Set("User-Agent", userAgent)
 	h.Set("Os-Version", "27.3")
 	h.Set("UserAgent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")
 	h.Set("channel", "AppStore")

@@ -30,9 +30,9 @@ Reported daily calories remain the whole-day total even when meals are filtered.
 
 ## Upstream compatibility
 
-The app signing key and iOS client headers are compiled into the server.
+The server decodes the fixed origin, user agent and signing key from Base64 at startup. Anyone with the source can recover these values.
 The server sends a signed JSON POST to
-`https://api.boohee.com/app-interface/v1/account/password_login` and uses
+`/app-interface/v1/account/password_login` and uses
 `data.token` for diary reads. The login context sends empty strings for
 `user_key`, `token`, and `device_token`. The diary request
 is `GET /app-interface/v1/record/eating_and_sport_detail?record_on=YYYY-MM-DD`,

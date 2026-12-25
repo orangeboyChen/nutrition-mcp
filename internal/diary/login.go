@@ -70,7 +70,7 @@ func (c *Client) passwordLogin(ctx context.Context) (string, error) {
 	}
 	encoded := base64.StdEncoding.EncodeToString(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 	key := c.headers.Get("App-Key")
-	mac := hmac.New(sha1.New, []byte("230e683fa6981e01804d2f92bc564e50e9ffaa89"))
+	mac := hmac.New(sha1.New, []byte(appSecret))
 	mac.Write([]byte(key + encoded))
 	body, err := json.Marshal(map[string]string{"app_key": key, "context_params": encoded, "sign": base64.StdEncoding.EncodeToString(mac.Sum(nil))})
 	if err != nil {

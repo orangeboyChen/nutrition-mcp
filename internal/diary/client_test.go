@@ -31,7 +31,7 @@ func newTestClient(t *testing.T, fn roundTrip) *Client {
 
 func TestRequestAndNormalization(t *testing.T) {
 	c := newTestClient(t, func(r *http.Request) (*http.Response, error) {
-		if r.Method != "GET" || r.URL.Host != "api.boohee.com" || r.URL.Path != Endpoint || r.URL.Query().Get("record_on") != "2026-01-02" {
+		if r.Method != "GET" || r.URL.Scheme+"://"+r.URL.Host != origin || r.URL.Path != Endpoint || r.URL.Query().Get("record_on") != "2026-01-02" {
 			t.Fatal("unexpected request")
 		}
 		if len(r.URL.Query()) != 1 || r.Header.Get("Token") != "synthetic-session-token" || r.Header.Get("Cookie") != "" {
@@ -140,7 +140,7 @@ func TestLoginAndRefresh(t *testing.T) {
 		if r.URL.Path == loginPath {
 			logins++
 			var payload map[string]string
-			if r.Method != "POST" || r.Header.Get("User-Agent") != "boohee/ios" || r.Header.Get("Token") != "" ||
+			if r.Method != "POST" || r.Header.Get("User-Agent") != userAgent || r.Header.Get("Token") != "" ||
 				json.NewDecoder(r.Body).Decode(&payload) != nil || payload["app_key"] != "one" || payload["sign"] != "vCSFgKn/9ecR6DBuTEHhNz8bYLc=" || payload["context_params"] != "eyJwYXNzd29yZCI6InRlc3QiLCJ1c2VyX2tleSI6IiIsImxvZ2luIjoiZGVtbyIsInRva2VuIjoiIiwiZGV2aWNlX3Rva2VuIjoiIn0=" {
 				t.Fatal("unexpected signed login")
 			}
